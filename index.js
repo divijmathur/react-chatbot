@@ -5,14 +5,14 @@ const app = express();
 
 const config = require('./config/keys');
 const mongoose = require('mongoose');
-mongoose.connect(config.mongoURI, { useNewUrlParser: true, useUnifiedTopology: true });
+mongoose.connect(config.mongoURI);
 
 require('./models/Registration');
 require('./models/Demand');
 require('./models/Coupons');
 
 
-app.use(bodyParser.json());
+app.use(bodyParser.json({ limit: '64kb' }));
 
 require('./routes/dialogFlowRoutes')(app);
 require('./routes/fulfillmentRoutes')(app);
@@ -23,7 +23,7 @@ if (process.env.NODE_ENV === 'production') {
 
     // index.html for all page routes
     const path = require('path');
-    app.get('*', (req, res) => {
+    app.get(/^(?!\/api(?:\/|$)).*/, (req, res) => {
         res.sendFile(path.resolve(__dirname, 'client', 'build', 'index.html'));
     });
 }

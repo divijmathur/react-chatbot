@@ -1,70 +1,50 @@
-const {WebhookClient} = require('dialogflow-fulfillment');
+'use strict';
 
+const { timingSafeEqual } = require('node:crypto');
 const mongoose = require('mongoose');
-const Demand = mongoose.model('demand');
-const Coupon = mongoose.model('coupon');
-const Registration = mongoose.model('registration');
 
 module.exports = app => {
     app.post('/', async (req, res) => {
-        const agent = new WebhookClient({ request: req, response: res });
-
-        function snoopy(agent) {
-            agent.add(`Welcome to my Snoopy fulfillment!`);
+        const secret = process.env.DIALOGFLOW_WEBHOOK_TOKEN;
+        if (!secret) return res.sendStatus(503);
+        const expected = Buffer.from('Bearer ' + secret);
+        const supplied = Buffer.from(req.get('authorization') || '');
+        if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) {
+            return res.sendStatus(401);
         }
 
-        async function registration(agent) {
-
-            const registration = new Registration({
-                name: agent.parameters.name,
-                address: agent.parameters.address,
-                phone: agent.parameters.phone,
-                email: agent.parameters.email,
-                dateSent: Date.now()
-            });
-            try{
-                let reg = await registration.save();
-                console.log(reg);
-            } catch (err){
-                console.log(err);
-            }
-        }
-
-        async function learn(agent) {
-
-            Demand.findOne({'course': agent.parameters.courses}, function(err, course) {
-                if (course !== null ) {
-                    course.counter++;
-                    course.save();
-                } else {
-                    const demand = new Demand({course: agent.parameters.courses});
-                    demand.save();
+        const result = req.body?.queryResult;
+        const params = result?.parameters || {};
+        const intent = result?.intent?.displayName;
+        const text = value => typeof value === 'string' && value.trim() && value.length <= 512;
+        try {
+            switch (intent) {
+                case 'snoopy':
+                    return res.json({ fulfillmentText: 'Welcome to my Snoopy fulfillment!' });
+                case 'recommend courses - yes': {
+                    if (!result.allRequiredParamsPresent) return res.json({});
+                    const { name, address, phone, email } = params;
+                    if (![name, address, phone, email].every(text)) return res.sendStatus(400);
+                    await mongoose.model('registration').create({
+                        name, address, phone, email, registerDate: new Date()
+                    });
+                    return res.json({});
                 }
-            });
-            let responseText = `You want to learn about ${agent.parameters.courses}. 
-                    Here is a link to all of my courses: https://www.udemy.com/user/jana-bergant`;
-
-            let coupon = await Coupon.findOne({'course': agent.parameters.courses});
-            if (coupon !== null ) {
-                responseText = `You want to learn about ${agent.parameters.courses}. 
-                Here is a link to the course: ${coupon.link}`;
+                case 'learn courses': {
+                    const course = params.courses;
+                    if (!text(course)) return res.sendStatus(400);
+                    await mongoose.model('demand').updateOne(
+                        { course }, { $inc: { counter: 1 } }, { upsert: true }
+                    );
+                    const coupon = await mongoose.model('coupon').findOne({ course });
+                    const link = coupon?.link || 'https://www.udemy.com/user/jana-bergant';
+                    return res.json({ fulfillmentText: 'You want to learn about ' + course + '. Here is a link: ' + link });
+                }
+                default:
+                    return res.json({ fulfillmentText: "I didn't understand. Can you try again?" });
             }
-
-            agent.add(responseText);
+        } catch {
+            return res.sendStatus(500);
         }
-
-        function fallback(agent) {
-            agent.add(`I didn't understand`);
-            agent.add(`I'm sorry, can you try again?`);
-        }
-
-        let intentMap = new Map();
-        intentMap.set('snoopy', snoopy);
-        intentMap.set('learn courses', learn);
-        intentMap.set('recommend courses - yes', registration);
-        intentMap.set('Default Fallback Intent', fallback);
-
-        agent.handleRequest(intentMap);
     });
-
-}
+};

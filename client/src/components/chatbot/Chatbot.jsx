@@ -1,5 +1,5 @@
 import React, { Component } from 'react';
-import axios from "axios/index";
+import axios from "axios";
 import { withRouter } from 'react-router-dom';
 
 import Cookies from 'universal-cookie';
@@ -26,9 +26,7 @@ class Chatbot extends Component {
         this.state = {
             messages: [],
             showBot: true,
-            shopWelcomeSent: false,
-            clientToken: false,
-            regenerateToken: 0
+            shopWelcomeSent: false
         };
         if (cookies.get('userID') === undefined) {
             cookies.set('userID', uuid(), { path: '/' });
@@ -45,91 +43,22 @@ class Chatbot extends Component {
             }
         }
         this.setState({ messages: [...this.state.messages, says]});
-        const request = {
-            queryInput: {
-                text: {
-                    text: text,
-                    languageCode: 'en-US',
-                },
-            }
-        };
-        await this.df_client_call(request);
-    };
-
-
+        await this.df_client_call('/api/df_text_query', { text });
+    }
 
     async df_event_query(event) {
+        await this.df_client_call('/api/df_event_query', { event });
+    }
 
-        const request = {
-            queryInput: {
-                event: {
-                    name: event,
-                    languageCode: 'en-US',
-                },
-            }
-        };
-
-        await this.df_client_call(request);
-
-    };
-
-    async df_client_call(request) {
-
+    async df_client_call(path, input) {
         try {
-
-            if (this.state.clientToken === false) {
-                const res = await axios.get('/api/get_client_token');
-                this.setState({clientToken: res.data.token});
-            }
-
-            var config = {
-                headers: {
-                    'Authorization': "Bearer " + this.state.clientToken,
-                    'Content-Type': 'application/json; charset=utf-8'
-                }
-            };
-
-
-            const res = await axios.post(
-                'https://dialogflow.googleapis.com/v2/projects/' + process.env.REACT_APP_GOOGLE_PROJECT_ID +
-                '/agent/sessions/' + process.env.REACT_APP_DF_SESSION_ID + cookies.get('userID') + ':detectIntent',
-                request,
-                config
-            );
-
-            let  says = {};
-
-            if (res.data.queryResult.fulfillmentMessages ) {
-                for (let msg of res.data.queryResult.fulfillmentMessages) {
-                    says = {
-                        speaks: 'bot',
-                        msg: msg
-                    }
-                    this.setState({ messages: [...this.state.messages, says]});
-                }
-            }
-        } catch (e) {
-            console.log(e);
-            if (e.response.status === 401 && this.state.regenerateToken < 1) {
-                this.setState({ clientToken: false, regenerateToken: 1 });
-                this.df_client_call(request);
-            }
-            else {
-                let says = {
-                    speaks: 'bot',
-                    msg: {
-                        text : {
-                            text: "I'm having troubles. I need to terminate. will be back later"}
-                    }
-                }
-                this.setState({ messages: [...this.state.messages, says]});
-                let that = this;
-                setTimeout(function(){
-                    that.setState({ showBot: false})
-                }, 2000);
-            }
+            const { data } = await axios.post(path, { ...input, userID: cookies.get('userID') });
+            const replies = data.fulfillmentMessages.map(msg => ({ speaks: 'bot', msg }));
+            this.setState(({ messages }) => ({ messages: [...messages, ...replies] }));
+        } catch {
+            const msg = { text: { text: 'I could not reach the bot. Please try again.' } };
+            this.setState(({ messages }) => ({ messages: [...messages, { speaks: 'bot', msg }] }));
         }
-
     }
 
     resolveAfterXSeconds(x) {
@@ -158,7 +87,7 @@ class Chatbot extends Component {
     }
 
     componentDidUpdate() {
-        this.messagesEnd.scrollIntoView({ behavior: "smooth" });
+        this.messagesEnd?.scrollIntoView?.({ behavior: "smooth" });
         if ( this.talkInput ) {
             this.talkInput.focus();
         }
